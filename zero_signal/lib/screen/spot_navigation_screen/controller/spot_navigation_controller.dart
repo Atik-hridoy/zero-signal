@@ -1,7 +1,6 @@
 import 'package:get/get.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
-import 'package:dio/dio.dart';
 import 'package:screenshot/screenshot.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
@@ -9,15 +8,13 @@ import 'dart:math';
 import 'dart:io';
 
 import 'package:zero_signal/utils/app_log/app_log.dart';
+import '../../../service/mapbox_directions_service.dart';
 
 class SpotNavigationController extends GetxController {
   // Mapbox map instance
   late mapbox.MapboxMap mapboxMap;
   mapbox.PointAnnotationManager? pointAnnotationManager;
   mapbox.PolylineAnnotationManager? polylineAnnotationManager;
-  
-  // HTTP client for API calls
-  final Dio _dio = Dio();
   
   // Screenshot controller
   final ScreenshotController screenshotController = ScreenshotController();
@@ -50,31 +47,11 @@ class SpotNavigationController extends GetxController {
   Future<List<mapbox.Position>?> getMapboxRoute(
     double startLat, double startLon, double endLat, double endLon) async {
     try {
-      final String url =
-          'https://api.mapbox.com/directions/v5/mapbox/driving/$startLon,$startLat;$endLon,$endLat'
-          '?access_token=$mapboxAccessToken'
-          '&geometries=geojson'
-          '&overview=full';
-
-      final response = await _dio.get(url);
-      
-      if (response.statusCode == 200) {
-        final data = response.data;
-        final routes = data['routes'] as List;
-        if (routes.isNotEmpty) {
-          final geometry = routes[0]['geometry'];
-          final coordinates = geometry['coordinates'] as List;
-          
-          // Convert coordinates to Position list
-          return coordinates.map((coord) {
-            return mapbox.Position(coord[0], coord[1]);
-          }).toList();
-        }
-      }
+      return await MapboxDirectionsService.getRoute(startLat, startLon, endLat, endLon);
     } catch (e) {
-      // Handle error silently
+      appLog('Error in getMapboxRoute: $e', type: LogType.error, source: 'SPOT_NAV');
+      return null;
     }
-    return null;
   }
 
   @override
@@ -412,35 +389,13 @@ class SpotNavigationController extends GetxController {
       final double startLon = params['startLon'];
       final double endLat = params['endLat'];
       final double endLon = params['endLon'];
-      final String accessToken = params['accessToken'];
 
-      final String url = 'https://api.mapbox.com/directions/v5/mapbox/driving/$startLon,$startLat;$endLon,$endLat'
-          '?access_token=$accessToken'
-          '&geometries=geojson'
-          '&overview=full';
-
-      final Dio dio = Dio();
-      
-      // Set timeout for Dio request
-      dio.options.connectTimeout = const Duration(seconds: 10);
-      dio.options.receiveTimeout = const Duration(seconds: 10);
-      
-      final response = await dio.get(url);
-      
-      if (response.statusCode == 200) {
-        final data = response.data;
-        final routes = data['routes'] as List;
-        if (routes.isNotEmpty) {
-          final geometry = routes[0]['geometry'];
-          final coordinates = geometry['coordinates'] as List;
-          
-          return coordinates.map((coord) {
-            return mapbox.Position(coord[0], coord[1]);
-          }).toList();
-        }
-      }
+      return await MapboxDirectionsService.getRouteWithTimeout(
+        startLat, startLon, endLat, endLon,
+        timeout: const Duration(seconds: 10),
+      );
     } catch (e) {
-      appLog('Error in _getRouteCoordinates: $e');
+      appLog('Error in _getRouteCoordinates: $e', type: LogType.error, source: 'SPOT_NAV');
     }
     return null;
   }

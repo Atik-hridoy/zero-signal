@@ -280,6 +280,7 @@ class _SocialMapScreenState extends State<SocialMapScreen> {
               child: TextFieldWidget(
                 hintText: 'Search in ZeroSignal',
                 fieldHeight: 40,
+                maxLines: 1,
                 prefixIcon: const Icon(Icons.search, color: Colors.grey),
               ),
             ),

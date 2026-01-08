@@ -43,22 +43,26 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             // Search Box
             Expanded(
-              child: GetBuilder<HomeScreenController>(builder: (controller) {
-                return TextFieldWidget(
-                  controller: controller.searchController,
-                  hintText: 'Search in ZeroSignal',
-                  fieldHeight: 40.h,
-                  borderColor: Colors.transparent,
-                  prefixIcon:
-                      Icon(Icons.search, color: Colors.grey, size: 20.sp),
-                  onChanged: (value) {
-                    controller.fetchSuggestions(value);
-                  },
-                  onFieldSubmitted: (value) {
-                    controller.searchLocation(value);
-                  },
-                );
-              }),
+              child: GestureDetector(
+                onTap: () {}, // Absorb tap gestures
+                child: GetBuilder<HomeScreenController>(builder: (controller) {
+                  return TextFieldWidget(
+                    controller: controller.searchController,
+                    hintText: 'Search in ZeroSignal',
+                    fieldHeight: 40.h,
+                    maxLines: 1,
+                    borderColor: Colors.transparent,
+                    prefixIcon:
+                        Icon(Icons.search, color: Colors.grey, size: 20.sp),
+                    onChanged: (value) {
+                      controller.fetchSuggestions(value);
+                    },
+                    onFieldSubmitted: (value) {
+                      controller.searchLocation(value);
+                    },
+                  );
+                }),
+              ),
             ),
             SizedBox(width: 12.w),
 
@@ -146,28 +150,34 @@ class _HomeScreenState extends State<HomeScreen> {
                   top: kToolbarHeight + 10.h,
                   left: 15.w,
                   right: 15.w,
-                  child: Material(
-                    elevation: 5,
-                    borderRadius: BorderRadius.circular(10.r),
-                    color: Colors.white,
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      padding: EdgeInsets.zero,
-                      itemCount: controller.searchSuggestions.length,
-                      itemBuilder: (context, index) {
-                        final suggestion = controller.searchSuggestions[index];
-                        return ListTile(
-                          leading: Icon(Icons.location_on,
-                              color: AppColor.blackColor, size: 20.sp),
-                          title: Text(suggestion['place_name'] ?? '',
-                              style: TextStyle(fontSize: 14.sp)),
-                          onTap: () {
-                            controller.searchController.text =
-                                suggestion['place_name'];
-                            controller.searchLocation(suggestion['place_name']);
-                          },
-                        );
-                      },
+                  child: GestureDetector(
+                    onTap: () {}, // Prevent map gestures
+                    child: Material(
+                      elevation: 5,
+                      borderRadius: BorderRadius.circular(10.r),
+                      color: Colors.white,
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        padding: EdgeInsets.zero,
+                        physics: const ClampingScrollPhysics(),
+                        itemCount: controller.searchSuggestions.length,
+                        itemBuilder: (context, index) {
+                          final suggestion =
+                              controller.searchSuggestions[index];
+                          return ListTile(
+                            leading: Icon(Icons.location_on,
+                                color: AppColor.blackColor, size: 20.sp),
+                            title: Text(suggestion['place_name'] ?? '',
+                                style: TextStyle(fontSize: 14.sp)),
+                            onTap: () {
+                              controller.searchController.text =
+                                  suggestion['place_name'];
+                              controller
+                                  .searchLocation(suggestion['place_name']);
+                            },
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -244,7 +254,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 size: 16.sp, color: AppColor.backgroundColor),
                             SizedBox(width: 6.w),
                             Text(
-                              '${controller.currentRadiusInMeters.toStringAsFixed(1)} km',
+                              '${controller.currentRadiusInKm.toStringAsFixed(1)} km',
                               style: TextStyle(
                                 fontSize: 12.sp,
                                 fontWeight: FontWeight.w600,
@@ -310,7 +320,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       trackHeight: 3.h,
                                     ),
                                     child: Slider(
-                                      value: controller.currentRadiusInMeters,
+                                      value: controller.currentRadiusInKm,
                                       min: 0.5,
                                       max: 30.0,
                                       divisions: 59,

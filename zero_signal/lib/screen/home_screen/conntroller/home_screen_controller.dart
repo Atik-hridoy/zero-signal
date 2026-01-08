@@ -29,10 +29,15 @@ class HomeScreenController extends GetxController {
   late mapbox.MapboxMap mapboxMap;
   geo.Position? currentPosition;
   final TextEditingController searchController = TextEditingController();
-  // Radius control
+  
+  // Store searched location separately from current GPS location
+  double? searchedLatitude;
+  double? searchedLongitude;
+  
+  // Radius control (in KM)
   final TextEditingController radiusController =
       TextEditingController(text: '2');
-  double currentRadiusInMeters = 2.0;
+  double currentRadiusInKm = 2.0; // Radius in KM (API expects KM)
   Timer? _radiusDebounceTimer;
 
   final String mapboxAccessToken =
@@ -56,6 +61,10 @@ class HomeScreenController extends GetxController {
   mapbox.PointAnnotationManager? pointAnnotationManager;
   Map<String, SpotCoordinateModel> markerSpotMap =
       {}; // Map to store spot data by marker ID
+  
+  // Searched location marker
+  mapbox.PointAnnotation? searchedLocationMarker;
+  String? searchedLocationName;
 
   // Map style URIs
   static const String defaultStyleUri = 'mapbox://styles/mapbox/streets-v12';
@@ -82,9 +91,9 @@ class HomeScreenController extends GetxController {
       if (kmValue.isEmpty) return;
       final double? km = double.tryParse(kmValue);
       if (km != null && km > 0) {
-        currentRadiusInMeters = km; // User requested KM
+        currentRadiusInKm = km; // User requested KM
         appLog(
-            'DEBUG: Radius updated to $currentRadiusInMeters (KM/Units). Fetching spots...');
+            'DEBUG: Radius updated to $currentRadiusInKm KM. Fetching spots...');
         fetchNearbySpots();
       } else {
         appLog('DEBUG: Invalid radius input');
@@ -272,9 +281,13 @@ class HomeScreenController extends GetxController {
 
   /// Fetch nearby spots from API
   Future<void> fetchNearbySpots() async {
-    if (currentPosition == null) {
+    // Use searched location if available, otherwise use current GPS location
+    double? latitude = searchedLatitude ?? currentPosition?.latitude;
+    double? longitude = searchedLongitude ?? currentPosition?.longitude;
+
+    if (latitude == null || longitude == null) {
       Fluttertoast.showToast(
-        msg: "Location not available. Please enable GPS.",
+        msg: "Location not available. Please enable GPS or search a location.",
         backgroundColor: Colors.orange,
         textColor: Colors.white,
       );
@@ -285,38 +298,60 @@ class HomeScreenController extends GetxController {
     update();
 
     try {
+      // Debug: Log the exact coordinates being used
+      bool isSearchedLocation = searchedLatitude != null;
+      appLog('=== FETCH NEARBY SPOTS ===', type: LogType.info);
+      appLog('Source: ${isSearchedLocation ? "SEARCHED LOCATION" : "GPS LOCATION"}', type: LogType.info);
+      appLog('Latitude: $latitude', type: LogType.info);
+      appLog('Longitude: $longitude', type: LogType.info);
+      appLog('Radius: $currentRadiusInKm km', type: LogType.info);
+      
+      if (isSearchedLocation) {
+        appLog('Searched Location Name: $searchedLocationName', type: LogType.info);
+      }
+      
       final spots = await _spotRepository.fetchSpotsByCoordinates(
-        latitude: currentPosition!.latitude,
-        longitude: currentPosition!.longitude,
-        radius: currentRadiusInMeters,
+        latitude: latitude,
+        longitude: longitude,
+        radius: currentRadiusInKm,
       );
 
-      if (spots != null) {
+      if (spots != null && spots.isNotEmpty) {
         nearbySpots = spots;
-        appLog('DEBUG: Found ${spots.length} spots from API');
+        appLog('✅ Found ${spots.length} spots from API', type: LogType.info);
         for (int i = 0; i < spots.length; i++) {
           appLog(
-              'DEBUG: Spot $i: ${spots[i].title} at (${spots[i].latitude}, ${spots[i].longitude})');
+              'Spot $i: ${spots[i].title} at (${spots[i].latitude}, ${spots[i].longitude})',
+              type: LogType.info);
         }
         await _addSpotMarkersToMap();
 
+        String locationName = searchedLatitude != null 
+            ? "searched location ($searchedLocationName)" 
+            : "your current location";
+        
         Fluttertoast.showToast(
           msg:
-              "Found ${spots.length} nearby spots in ${currentRadiusInMeters / 1000}km",
+              "Found ${spots.length} nearby spots near $locationName in ${currentRadiusInKm}km radius",
           backgroundColor: Colors.green,
           textColor: Colors.white,
         );
       } else {
-        nearbySpots = []; // Clear if null
+        nearbySpots = []; // Clear if null or empty
+        String errorMsg = _spotRepository.errorMessage.isNotEmpty
+            ? _spotRepository.errorMessage
+            : "No spots found in this area";
+        
+        appLog('⚠️ No spots found. Error: $errorMsg', type: LogType.warning);
+        
         Fluttertoast.showToast(
-          msg: _spotRepository.errorMessage.isNotEmpty
-              ? _spotRepository.errorMessage
-              : "Failed to fetch spots",
-          backgroundColor: Colors.red,
+          msg: errorMsg,
+          backgroundColor: Colors.orange,
           textColor: Colors.white,
         );
       }
     } catch (e) {
+      appLog('❌ Exception in fetchNearbySpots: $e', type: LogType.error);
       Fluttertoast.showToast(
         msg: "Error fetching spots: $e",
         backgroundColor: Colors.red,
@@ -399,6 +434,43 @@ class HomeScreenController extends GetxController {
     }
   }
 
+  /// Add a special marker for searched location
+  Future<void> _addSearchedLocationMarker() async {
+    if (pointAnnotationManager == null || 
+        searchedLatitude == null || 
+        searchedLongitude == null) {
+      return;
+    }
+
+    try {
+      // Remove previous searched location marker if exists
+      if (searchedLocationMarker != null) {
+        await pointAnnotationManager!.delete(searchedLocationMarker!);
+      }
+
+      // Create a distinctive marker for searched location
+      searchedLocationMarker = await pointAnnotationManager!.create(
+        mapbox.PointAnnotationOptions(
+          geometry: mapbox.Point(
+            coordinates: mapbox.Position.fromJson(
+                [searchedLongitude!, searchedLatitude!]),
+          ),
+          iconImage: "custom-marker",
+          iconSize: 1.5, // Larger size to distinguish from spot markers
+          textField: searchedLocationName ?? "📍 Searched Location",
+          textSize: 14,
+          textOffset: [0, 2.5],
+          textColor: Colors.red.toARGB32(), // Red color to stand out
+          iconColor: Colors.red.toARGB32(),
+        ),
+      );
+
+      appLog('DEBUG: Added searched location marker at ($searchedLatitude, $searchedLongitude)');
+    } catch (e) {
+      appLog('ERROR: Failed to add searched location marker: $e');
+    }
+  }
+
   void onPointAnnotationTap(mapbox.PointAnnotation annotation) {
     final spot = markerSpotMap[annotation.id];
     if (spot != null) {
@@ -432,10 +504,25 @@ class HomeScreenController extends GetxController {
     }
   }
 
-  /// Refresh location with smooth animation
+  /// Refresh location with smooth animation (back to GPS location)
   Future<void> refreshLocation() async {
     await getUserLocation();
     if (currentPosition != null) {
+      // Clear searched location to go back to GPS location
+      searchedLatitude = null;
+      searchedLongitude = null;
+      searchedLocationName = null;
+      
+      // Remove searched location marker
+      if (searchedLocationMarker != null && pointAnnotationManager != null) {
+        try {
+          await pointAnnotationManager!.delete(searchedLocationMarker!);
+          searchedLocationMarker = null;
+        } catch (e) {
+          appLog('ERROR: Failed to remove searched location marker: $e');
+        }
+      }
+      
       // Use flyTo for smooth animation
       await mapboxMap.flyTo(
         mapbox.CameraOptions(
@@ -455,6 +542,12 @@ class HomeScreenController extends GetxController {
 
       // Refresh nearby spots after updating location
       await fetchNearbySpots();
+      
+      Fluttertoast.showToast(
+        msg: "Returned to your current location",
+        backgroundColor: Colors.blue,
+        textColor: Colors.white,
+      );
     }
   }
 
@@ -536,21 +629,46 @@ class HomeScreenController extends GetxController {
         final feature = response.data['features'][0];
         final List<dynamic> center = feature['center']; // [longitude, latitude]
 
+        // Store the searched location coordinates and name
+        // Ensure proper type conversion and precision
+        searchedLongitude = (center[0] as num).toDouble();
+        searchedLatitude = (center[1] as num).toDouble();
+        searchedLocationName = feature['place_name'] ?? query;
+        
+        appLog('=== SEARCH LOCATION ===', type: LogType.info);
+        appLog('Query: $query', type: LogType.info);
+        appLog('Searched Latitude: $searchedLatitude', type: LogType.info);
+        appLog('Searched Longitude: $searchedLongitude', type: LogType.info);
+        appLog('Location Name: $searchedLocationName', type: LogType.info);
+
+        // Move camera to searched location
         await mapboxMap.flyTo(
           mapbox.CameraOptions(
             center: mapbox.Point(
               coordinates: mapbox.Position.fromJson(
-                  [center[0].toDouble(), center[1].toDouble()]),
+                  [searchedLongitude!, searchedLatitude!]),
             ),
             zoom: 14.0,
           ),
           mapbox.MapAnimationOptions(duration: 2000),
         );
+
+        // Add marker for searched location
+        await _addSearchedLocationMarker();
+
+        // Fetch nearby spots for the searched location
+        await fetchNearbySpots();
+        
+        Fluttertoast.showToast(
+          msg: "Showing spots near $query",
+          backgroundColor: Colors.green,
+          textColor: Colors.white,
+        );
       } else {
         Fluttertoast.showToast(msg: "Location not found");
       }
     } catch (e) {
-      appLog('Search Error: $e');
+      appLog('Search Error: $e', type: LogType.error);
       Fluttertoast.showToast(msg: "Error searching location");
     }
   }

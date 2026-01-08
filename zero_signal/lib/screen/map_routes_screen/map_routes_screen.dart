@@ -16,13 +16,12 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import 'package:flutter/gestures.dart';
 import 'dart:ui' as ui;
 import 'dart:math' as math;
-import 'dart:convert' as convert;
-import 'package:http/http.dart' as http;
 
 import '../save_route_details_screen/save_route_details_screen.dart';
 import 'controller/map_routes_controller.dart';
 import 'widget/route_card_widget.dart';
 import '../../routes/app_routes.dart';
+import '../../service/mapbox_directions_service.dart';
 
 class MapRoutesScreen extends StatefulWidget {
   const MapRoutesScreen({super.key});
@@ -98,8 +97,8 @@ class _MapRoutesScreenState extends State<MapRoutesScreen>
   /// Initialize map settings
   Future<void> _initializeMap() async {
     try {
-      // Load map style
-      await mapboxMap.loadStyleURI('mapbox://styles/mapbox/streets-v12');
+      // Load initial map style based on selected type
+      await _updateMapStyle(selectedMapType);
 
       // Disable compass and scale bar for cleaner look
       await mapboxMap.compass.updateSettings(
@@ -117,6 +116,31 @@ class _MapRoutesScreenState extends State<MapRoutesScreen>
       }
     } catch (e) {
       appLog('Error initializing map: $e', type: LogType.error, source: 'MAP');
+    }
+  }
+
+  /// Update map style based on selected type
+  Future<void> _updateMapStyle(String mapType) async {
+    try {
+      String styleURI;
+      switch (mapType) {
+        case 'Satellite':
+          styleURI = 'mapbox://styles/mapbox/satellite-v9';
+          break;
+        case 'Terrain':
+          styleURI = 'mapbox://styles/mapbox/outdoors-v12';
+          break;
+        case 'Default':
+        default:
+          styleURI = 'mapbox://styles/mapbox/streets-v12';
+          break;
+      }
+      
+      await mapboxMap.loadStyleURI(styleURI);
+      appLog('Map style updated to: $mapType ($styleURI)', 
+          type: LogType.info, source: 'MAP');
+    } catch (e) {
+      appLog('Error updating map style: $e', type: LogType.error, source: 'MAP');
     }
   }
 
@@ -200,43 +224,30 @@ class _MapRoutesScreenState extends State<MapRoutesScreen>
   Future<void> _fetchAndDrawSingleRoute(double initialLat, double initialLng,
       double finalLat, double finalLng, Color color, int index) async {
     try {
-      final String mapboxAccessToken =
-          'pk.eyJ1IjoibGVkZTE4IiwiYSI6ImNtZzgzcmxodDAyejIybXIzcHUyZGRyMzgifQ.jbe1XMovv8MF5TGitB9PwQ';
-      final String url =
-          'https://api.mapbox.com/directions/v5/mapbox/driving/$initialLng,$initialLat;$finalLng,$finalLat'
-          '?access_token=$mapboxAccessToken'
-          '&geometries=geojson'
-          '&overview=full';
+      // Use the new MapboxDirectionsService
+      final routeCoordinates = await MapboxDirectionsService.getRoute(
+        initialLat, initialLng, finalLat, finalLng,
+      );
 
-      final response = await http.get(Uri.parse(url));
+      if (routeCoordinates != null && routeCoordinates.length > 2) {
+        final routeLine = mapbox.PolylineAnnotationOptions(
+          geometry: mapbox.LineString(coordinates: routeCoordinates),
+          lineColor: color.withOpacity(0.8).toARGB32(),
+          lineWidth: 5.0, // Increased width for easier tapping
+        );
 
-      if (response.statusCode == 200) {
-        final data = convert.jsonDecode(response.body);
-        final routes = data['routes'] as List;
-
-        if (routes.isNotEmpty) {
-          final geometry = routes[0]['geometry'];
-          final coordinates = geometry['coordinates'] as List;
-
-          final routeCoordinates = coordinates.map((coord) {
-            return mapbox.Position(coord[0], coord[1]);
-          }).toList();
-
-          if (routeCoordinates.length > 2) {
-            final routeLine = mapbox.PolylineAnnotationOptions(
-              geometry: mapbox.LineString(coordinates: routeCoordinates),
-              lineColor: color.withOpacity(0.8).toARGB32(),
-              lineWidth: 5.0, // Increased width for easier tapping
-            );
-
-            if (polylineAnnotationManager != null) {
-              final annotation =
-                  await polylineAnnotationManager!.create(routeLine);
-              _allRoutesPolylineIdToIndex[annotation.id] =
-                  index; // Store mapping
-            }
-          }
+        if (polylineAnnotationManager != null) {
+          final annotation =
+              await polylineAnnotationManager!.create(routeLine);
+          _allRoutesPolylineIdToIndex[annotation.id] =
+              index; // Store mapping
         }
+        
+        appLog('Route drawn successfully with ${routeCoordinates.length} points',
+            type: LogType.info, source: 'MAP');
+      } else {
+        appLog('Failed to get route coordinates, skipping route drawing',
+            type: LogType.warning, source: 'MAP');
       }
     } catch (e) {
       appLog('Error drawing single route path: $e',
@@ -529,79 +540,35 @@ class _MapRoutesScreenState extends State<MapRoutesScreen>
       appLog('From: $initialLat, $initialLng To: $finalLat, $finalLng',
           type: LogType.info, source: 'MAP');
 
-      // Use same method as SpotNavigationController
-      final String mapboxAccessToken =
-          'pk.eyJ1IjoibGVkZTE4IiwiYSI6ImNtZzgzcmxodDAyejIybXIzcHUyZGRyMzgifQ.jbe1XMovv8MF5TGitB9PwQ';
-      final String url =
-          'https://api.mapbox.com/directions/v5/mapbox/driving/$initialLng,$initialLat;$finalLng,$finalLat'
-          '?access_token=$mapboxAccessToken'
-          '&geometries=geojson'
-          '&overview=full';
+      // Use the new MapboxDirectionsService
+      final routeCoordinates = await MapboxDirectionsService.getRoute(
+        initialLat, initialLng, finalLat, finalLng,
+      );
 
-      appLog('Directions API URL: $url', type: LogType.info, source: 'MAP');
-
-      // Make API call using http directly (same as SpotNavigationController)
-      final response = await http.get(Uri.parse(url));
-      appLog('Response status: ${response.statusCode}',
-          type: LogType.info, source: 'MAP');
-
-      if (response.statusCode == 200) {
-        // http.Response returns body as String, need to jsonDecode
-        final data = convert.jsonDecode(response.body);
-        appLog('Decoded data keys: ${data.keys.toList()}',
+      if (routeCoordinates != null && routeCoordinates.length > 2) {
+        appLog('Got route with ${routeCoordinates.length} coordinate points',
+            type: LogType.info, source: 'MAP');
+        appLog('First 3 coordinates: ${routeCoordinates.take(3).toList()}',
             type: LogType.info, source: 'MAP');
 
-        final routes = data['routes'] as List;
+        // Create LineString from real route coordinates
+        final routeLine = mapbox.PolylineAnnotationOptions(
+          geometry: mapbox.LineString(coordinates: routeCoordinates),
+          lineColor:
+              0xFF10B981, // Green color like SpotNavigationController
+          lineWidth: 4.0,
+        );
 
-        if (routes.isNotEmpty) {
-          final geometry = routes[0]['geometry'];
-          final coordinates = geometry['coordinates'] as List;
-
-          appLog('Got route with ${coordinates.length} coordinate points',
-              type: LogType.info, source: 'MAP');
-          appLog('First 3 coordinates: ${coordinates.take(3).toList()}',
-              type: LogType.info, source: 'MAP');
-
-          // Convert coordinates to Position list (same as SpotNavigationController)
-          final routeCoordinates = coordinates.map((coord) {
-            return mapbox.Position(coord[0], coord[1]);
-          }).toList();
-
-          if (routeCoordinates.length > 2) {
-            // Create LineString from real route coordinates
-            final routeLine = mapbox.PolylineAnnotationOptions(
-              geometry: mapbox.LineString(coordinates: routeCoordinates),
-              lineColor:
-                  0xFF10B981, // Green color like SpotNavigationController
-              lineWidth: 4.0,
-            );
-
-            await polylineAnnotationManager!.create(routeLine);
-            appLog(
-                'Real road route drawn successfully with ${routeCoordinates.length} points - THIS IS THE ACTUAL DRIVING ROUTE!',
-                type: LogType.info,
-                source: 'MAP');
-          } else {
-            appLog(
-                'Route has insufficient coordinates (${routeCoordinates.length}), falling back to straight line',
-                type: LogType.warning,
-                source: 'MAP');
-            await _drawStraightLineFallback(
-                initialLat, initialLng, finalLat, finalLng);
-          }
-        } else {
-          appLog('No routes found in response, falling back to straight line',
-              type: LogType.warning, source: 'MAP');
-          await _drawStraightLineFallback(
-              initialLat, initialLng, finalLat, finalLng);
-        }
+        await polylineAnnotationManager!.create(routeLine);
+        appLog(
+            'Real road route drawn successfully with ${routeCoordinates.length} points - THIS IS THE ACTUAL DRIVING ROUTE!',
+            type: LogType.info,
+            source: 'MAP');
       } else {
         appLog(
-            'API call failed with status ${response.statusCode}, falling back to straight line',
+            'Route has insufficient coordinates or API failed, falling back to straight line',
             type: LogType.warning,
             source: 'MAP');
-        appLog('Response body: ${response.body}',
-            type: LogType.warning, source: 'MAP');
         await _drawStraightLineFallback(
             initialLat, initialLng, finalLat, finalLng);
       }
@@ -798,6 +765,7 @@ class _MapRoutesScreenState extends State<MapRoutesScreen>
                   child: TextFieldWidget(
                     hintText: 'Search in ZeroSignal',
                     fieldHeight: 40,
+                    maxLines: 1,
                     prefixIcon: const Icon(Icons.search, color: Colors.grey),
                   ),
                 ),
@@ -1205,6 +1173,11 @@ class _MapRoutesScreenState extends State<MapRoutesScreen>
           });
           appLog('Selected Map Type: $type',
               type: LogType.info, source: 'MAP'); // Debug purpose
+          
+          // Update the actual map style when map is ready
+          if (_isMapReady) {
+            _updateMapStyle(type);
+          }
         },
       ),
     );

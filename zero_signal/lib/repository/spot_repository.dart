@@ -200,10 +200,11 @@ class SpotRepository {
 
   /// Fetch spots by coordinates
   /// Endpoint: GET /spot/coordinates?lng={longitude}&radius={radius}&lat={latitude}
+  /// Note: radius parameter should be in the same unit as API expects (typically meters or km)
   Future<List<SpotCoordinateModel>?> fetchSpotsByCoordinates({
     required double latitude,
     required double longitude,
-    required double radius, // radius in meters
+    required double radius, // radius in km (will be converted if needed)
   }) async {
     _inProgress = true;
     _errorMessage = '';
@@ -211,15 +212,19 @@ class SpotRepository {
 
     try {
       // Build query parameters
+      // Note: Ensure radius is sent as a number, not string for proper API parsing
       final Map<String, dynamic> queryParams = {
-        'lat': latitude.toString(),
-        'lng': longitude.toString(),
-        'radius': radius.toString(),
+        'lat': latitude,
+        'lng': longitude,
+        'radius': radius,
       };
 
-      appLog('📡 API Request - Spot Coordinates:');
-      appLog('   Endpoint: ${AppApiEndPoint.spotCoordinatesEndPoint}');
-      appLog('   Params: $queryParams');
+      appLog('=== SPOT COORDINATES API REQUEST ===', type: LogType.info);
+      appLog('Endpoint: ${AppApiEndPoint.spotCoordinatesEndPoint}', type: LogType.info);
+      appLog('Latitude: $latitude', type: LogType.info);
+      appLog('Longitude: $longitude', type: LogType.info);
+      appLog('Radius: $radius km', type: LogType.info);
+      appLog('Full URL: ${AppApiEndPoint.spotCoordinatesEndPoint}?lat=$latitude&lng=$longitude&radius=$radius', type: LogType.info);
 
       final response = await ApiService.getApi(
         AppApiEndPoint.spotCoordinatesEndPoint,
@@ -228,9 +233,21 @@ class SpotRepository {
 
       _inProgress = false;
 
-      appLog('📡 Raw API Response Status: ${response.statusCode}');
-      appLog('📡 Raw API Response Body Type: ${response.body.runtimeType}');
-      appLog('📡 Raw API Response Body: ${response.body}');
+      appLog('=== SPOT COORDINATES API RESPONSE ===', type: LogType.info);
+      appLog('Status Code: ${response.statusCode}', type: LogType.info);
+      appLog('Response Body Type: ${response.body.runtimeType}', type: LogType.info);
+      
+      // Log response body safely
+      try {
+        if (response.body is Map) {
+          appLog('Response Keys: ${(response.body as Map).keys.toList()}', type: LogType.info);
+        } else if (response.body is List) {
+          appLog('Response is List with ${(response.body as List).length} items', type: LogType.info);
+        }
+        appLog('Response Body: ${response.body}', type: LogType.info);
+      } catch (e) {
+        appLog('Could not log response body: $e', type: LogType.warning);
+      }
 
       if (response.statusCode == 200) {
         _successMessage = response.message.isNotEmpty
@@ -242,42 +259,51 @@ class SpotRepository {
 
         if (response.body is List) {
           data = response.body as List<dynamic>;
-          appLog('✅ Response is a List with ${data.length} items');
-        } else if (response.body.containsKey('data') &&
-            response.body['data'] != null) {
-          final dynamic dataField = response.body['data'];
-          if (dataField is List) {
-            data = dataField;
-            appLog(
-                '✅ Response is a Map with data field containing ${data.length} items');
+          appLog('✅ Response is a List with ${data.length} items', type: LogType.info);
+        } else if (response.body is Map) {
+          final Map<String, dynamic> bodyMap = response.body as Map<String, dynamic>;
+          
+          if (bodyMap.containsKey('data') && bodyMap['data'] != null) {
+            final dynamic dataField = bodyMap['data'];
+            if (dataField is List) {
+              data = dataField;
+              appLog('✅ Response is a Map with data field containing ${data.length} items', type: LogType.info);
+            } else {
+              appLog('⚠️ Response data field is not a List, it is: ${dataField.runtimeType}', type: LogType.warning);
+            }
           } else {
-            appLog('⚠️ Response data field is not a List');
+            appLog('⚠️ Response Map has no data field. Available keys: ${bodyMap.keys.toList()}', type: LogType.warning);
           }
         } else {
-          appLog('⚠️ Response Map has no data field');
+          appLog('⚠️ Unexpected response body type: ${response.body.runtimeType}', type: LogType.warning);
         }
 
-        appLog('📊 Parsed data count: ${data.length}');
+        appLog('📊 Total items to parse: ${data.length}', type: LogType.info);
 
         final List<SpotCoordinateModel> spots = data
-            .map((spotJson) => SpotCoordinateModel.fromJson(spotJson))
+            .map((spotJson) {
+              try {
+                return SpotCoordinateModel.fromJson(spotJson);
+              } catch (e) {
+                appLog('⚠️ Error parsing spot: $e', type: LogType.warning);
+                rethrow;
+              }
+            })
             .toList();
 
-        appLog(
-            '✅ Spots by coordinates fetched successfully: ${spots.length} spots');
+        appLog('✅ Successfully parsed ${spots.length} spots', type: LogType.info);
         return spots;
       } else {
         _errorMessage = response.message.isNotEmpty
             ? response.message
-            : "Failed to fetch spots";
-        appLog(
-            '❌ Fetch spots by coordinates failed - Status: ${response.statusCode}, Message: ${response.message}');
+            : "Failed to fetch spots (Status: ${response.statusCode})";
+        appLog('❌ API returned status ${response.statusCode}: $_errorMessage', type: LogType.error);
         return null;
       }
     } catch (e) {
       _inProgress = false;
-      _errorMessage = "Network error occurred";
-      appLog('❌ Fetch spots by coordinates API Error: $e');
+      _errorMessage = "Network error occurred: $e";
+      appLog('❌ Exception in fetchSpotsByCoordinates: $e', type: LogType.error);
       return null;
     }
   }
