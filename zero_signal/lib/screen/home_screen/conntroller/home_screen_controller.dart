@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import 'package:dio/dio.dart';
 import '../../../repository/spot_repository.dart';
+import '../../../repository/route_repository/route_repository.dart';
+import '../../../repository/activity_repository.dart';
 import '../../../routes/app_routes.dart';
 import '../../../utils/app_log/app_log.dart';
 import '../../../constants/mapbox_endpoints.dart';
@@ -61,6 +63,19 @@ class HomeScreenController extends GetxController {
   mapbox.PointAnnotationManager? pointAnnotationManager;
   Map<String, SpotCoordinateModel> markerSpotMap =
       {}; // Map to store spot data by marker ID
+  
+  // Route related properties
+  final RouteRepository _routeRepository = RouteRepository();
+  List<dynamic> nearbyRoutes = [];
+  bool isLoadingRoutes = false;
+  
+  // Activity related properties
+  final ActivityRepository _activityRepository = ActivityRepository();
+  List<dynamic> nearbyActivities = [];
+  bool isLoadingActivities = false;
+  
+  // Tab management
+  int selectedTabIndex = 0; // 0: Spots, 1: Routes, 2: Activities
   
   // Searched location marker
   mapbox.PointAnnotation? searchedLocationMarker;

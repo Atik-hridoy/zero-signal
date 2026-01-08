@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:geolocator/geolocator.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
+import 'package:dio/dio.dart';
 import '../../../constant/api_end_point.dart';
 import '../../../utils/app_log/app_log.dart';
 import '../../../service/api_service/api_services.dart';
@@ -37,6 +38,20 @@ class MapRoutesController extends GetxController {
   final TextEditingController radiusController = TextEditingController(text: '1');
   var currentRadiusInMeters = 1000.0.obs;
   Timer? _radiusDebounceTimer;
+  
+  // Search functionality
+  final TextEditingController searchController = TextEditingController();
+  var searchSuggestions = <dynamic>[].obs;
+  var isSearching = false.obs;
+  Timer? _searchDebounceTimer;
+  
+  // Store searched location separately from current GPS location
+  final searchedLatitude = Rx<double?>(null);
+  final searchedLongitude = Rx<double?>(null);
+  final searchedLocationName = Rx<String?>(null);
+  
+  final String mapboxAccessToken =
+      'pk.eyJ1IjoibGVkZTE4IiwiYSI6ImNtZzgzcmxodDAyejIybXIzcHUyZGRyMzgifQ.jbe1XMovv8MF5TGitB9PwQ';
 
   @override
   void onInit() {
@@ -54,16 +69,17 @@ class MapRoutesController extends GetxController {
 
   /// Build query parameters for API request
   Map<String, dynamic> buildQueryParameters() {
+    // Use searched location if available, otherwise use GPS location
+    final double latitude = searchedLatitude.value ?? deviceLat.value;
+    final double longitude = searchedLongitude.value ?? deviceLng.value;
+    
     return {
-      'lat': deviceLat.value,
-      'lng': deviceLng.value,
+      'lat': latitude,
+      'lng': longitude,
       'radius': currentRadiusInMeters.value.toInt(),
-      // Remove filters to show all routes
-      // 'difficulty': 'medium', // Default difficulty
-      // 'type_of_route': 'roundtrip', // Default route type
       'limit': resultLimit,
-      'offset': currentOffset.value, // Add offset for pagination
-      '_t': DateTime.now().millisecondsSinceEpoch, // Cache-busting timestamp
+      'offset': currentOffset.value,
+      '_t': DateTime.now().millisecondsSinceEpoch,
     };
   }
 
@@ -297,7 +313,9 @@ class MapRoutesController extends GetxController {
   void onClose() {
     _positionStream?.cancel();
     radiusController.dispose();
+    searchController.dispose();
     _radiusDebounceTimer?.cancel();
+    _searchDebounceTimer?.cancel();
     super.onClose();
   }
 
@@ -310,5 +328,101 @@ class MapRoutesController extends GetxController {
   // Get route screenshot
   Uint8List? getRouteScreenshot(String routeId) {
     return routeScreenshots[routeId];
+  }
+
+  /// Fetch suggestions as user types
+  Future<void> fetchSuggestions(String query) async {
+    if (_searchDebounceTimer?.isActive ?? false) _searchDebounceTimer!.cancel();
+    
+    if (query.isEmpty) {
+      searchSuggestions.clear();
+      isSearching.value = false;
+      update(['search_suggestions']); // Update to hide suggestions
+      return;
+    }
+
+    _searchDebounceTimer = Timer(const Duration(milliseconds: 500), () async {
+      isSearching.value = true;
+
+      try {
+        final dio = Dio();
+        final String url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/$query.json?access_token=$mapboxAccessToken&autocomplete=true&limit=5';
+        final response = await dio.get(url);
+
+        if (response.statusCode == 200) {
+          searchSuggestions.value = response.data['features'] ?? [];
+          appLog('Found ${searchSuggestions.length} suggestions for: $query', 
+              type: LogType.info, source: 'SEARCH');
+          update(['search_suggestions']); // Update only suggestions widget
+        }
+      } catch (e) {
+        appLog('Suggestion Error: $e', type: LogType.error, source: 'SEARCH');
+      } finally {
+        isSearching.value = false;
+      }
+    });
+  }
+
+  /// Search for a location and update coordinates
+  Future<void> searchLocation(String query) async {
+    if (query.isEmpty) return;
+
+    searchSuggestions.clear();
+    update(['search_suggestions']); // Hide suggestions
+
+    try {
+      final dio = Dio();
+      final String url = 'https://api.mapbox.com/geocoding/v5/mapbox.places/$query.json?access_token=$mapboxAccessToken&limit=1';
+      final response = await dio.get(url);
+
+      if (response.statusCode == 200 && response.data['features'].isNotEmpty) {
+        final feature = response.data['features'][0];
+        final List<dynamic> center = feature['center'];
+
+        searchedLongitude.value = (center[0] as num).toDouble();
+        searchedLatitude.value = (center[1] as num).toDouble();
+        searchedLocationName.value = feature['place_name'] ?? query;
+        
+        appLog('Search location: ${searchedLocationName.value}', type: LogType.info, source: 'SEARCH');
+
+        await fetchRoutes();
+        
+        Get.snackbar(
+          'Location Found',
+          'Showing routes near $query',
+          snackPosition: SnackPosition.BOTTOM,
+          duration: const Duration(seconds: 2),
+          backgroundColor: Colors.green,
+          colorText: Colors.white,
+        );
+      } else {
+        Get.snackbar(
+          'Not Found',
+          'Location not found',
+          snackPosition: SnackPosition.BOTTOM,
+          duration: const Duration(seconds: 2),
+        );
+      }
+    } catch (e) {
+      appLog('Search Error: $e', type: LogType.error, source: 'SEARCH');
+      Get.snackbar(
+        'Error',
+        'Error searching location',
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 2),
+      );
+    }
+  }
+
+  /// Clear searched location and return to GPS location
+  void clearSearchedLocation() {
+    searchedLatitude.value = null;
+    searchedLongitude.value = null;
+    searchedLocationName.value = null;
+    searchController.clear();
+    searchSuggestions.clear();
+    
+    appLog('Cleared searched location', type: LogType.info, source: 'SEARCH');
+    fetchRoutes();
   }
 }
